@@ -24,11 +24,11 @@
     "branch": "main",
     "required_workflows": [
       {
-        "workflow_id": 380135784,
-        "workflow_path": ".github/workflows/ci.yml",
+        "workflow_id": 434685281,
+        "workflow_path": ".github/workflows/windows-installer.yml",
         "jobs": [
           {
-            "name": "gate / gate (ubuntu-24.04)",
+            "name": "Windows x64 MSI (unsigned)",
             "app_id": 15368,
             "applicability": "required"
           }
