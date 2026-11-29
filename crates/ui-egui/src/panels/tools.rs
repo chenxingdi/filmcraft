@@ -2,7 +2,7 @@
 //! it is too short to hold them. Grouped tools show a small flyout triangle; right-click, a long
 //! press or pressing and dragging opens the group to pick another tool.
 
-use egui::{Rect, Sense, pos2, vec2};
+use egui::{Rect, Sense, Vec2b, pos2, vec2};
 
 use crate::FilmcraftApp;
 use crate::icons;
@@ -34,6 +34,25 @@ fn button_pos(rect: Rect, i: usize, n: usize) -> Option<egui::Pos2> {
     Some(if horizontal { pos2(rect.min.x + a, rect.min.y + c) } else { pos2(rect.min.x + c, rect.min.y + a) })
 }
 
+/// Full size needed to lay out `n` buttons in the panel's orientation.
+///
+/// `button_pos` lays buttons out along the panel's longer side and wraps them onto lines across
+/// the shorter side. This returns the content extent that holds all `n` buttons without dropping
+/// any, even when `rect` itself is too small. `rect` is only used to pick the orientation.
+fn content_extent(rect: Rect, n: usize) -> egui::Vec2 {
+    let step = SIZE + GAP;
+    let horizontal = rect.width() > rect.height();
+    // Make the long side hold every button in one line. With `length = n * step + GAP`,
+    // `button_pos` sees `per_line == n` and lays all `n` groups out along that side, wrapping
+    // onto no further line. The short side stays the panel's own size so its centring is unchanged.
+    let length = n as f32 * step + GAP;
+    if horizontal {
+        vec2(length.max(rect.width()), rect.height())
+    } else {
+        vec2(rect.width(), length.max(rect.height()))
+    }
+}
+
 fn shortcut_text(app: &FilmcraftApp, tool: Tool) -> Option<String> {
     tool.command_id().and_then(|id| app.session.shortcuts.primary(id)).map(|keys| crate::menus::shortcut_text(&keys))
 }
@@ -55,15 +74,41 @@ fn flyout_label(app: &FilmcraftApp, tool: Tool) -> String {
 }
 
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
-    let t = app.tokens;
     let held_id = egui::Id::unique("tools-held");
     if ui.input(|i| i.pointer.any_pressed()) {
         ui.data_mut(|d| d.remove::<egui::Id>(held_id));
     }
     let groups = Tool::groups();
     let count = groups.len();
+    let horizontal = rect.width() > rect.height();
+    let extent = content_extent(rect, count);
+    // Scroll along the panel's long side so a short toolbar can still reach every group.
+    // The screenshot case is a tall, narrow panel: the wheel scrolls vertically.
+    let scroll = egui::ScrollArea::new(Vec2b::new(horizontal, !horizontal))
+        .id_salt("tools-panel-scroll")
+        .max_width(rect.width())
+        .max_height(rect.height())
+        .auto_shrink([false, false])
+        // A narrow panel has no room for a scroll bar beside the buttons: hide it and let egui's
+        // edge fade show there is more. The wheel still scrolls.
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+    scroll.show(ui, |ui| {
+        // Grow the scroll area's content to the full layout so egui can scroll to the last tool.
+        // `allocate_rect` both expands `min_rect` (which ScrollArea measures) and advances the
+        // cursor; the returned rect is the content origin including the current scroll offset.
+        let content = ui.allocate_rect(Rect::from_min_size(ui.cursor().min, extent), Sense::hover()).rect;
+        show_groups(app, ui, content, groups, held_id);
+    });
+}
+
+fn show_groups(app: &mut FilmcraftApp, ui: &mut egui::Ui, content_rect: Rect, groups: Vec<Vec<Tool>>, held_id: egui::Id) {
+    let t = app.tokens;
+    let count = groups.len();
+    // `content_rect` is already the content Ui's origin plus the current scroll offset. Anchoring
+    // the layout there keeps button rects in screen coordinates, which is what interact, automation
+    // and flyouts all expect. Buttons stay in the tab order even off-screen; focusing one scrolls it in.
     for (i, group) in groups.into_iter().enumerate() {
-        let Some(at) = button_pos(rect, i, count) else { break };
+        let Some(at) = button_pos(content_rect, i, count) else { break };
         let current = if group.contains(&app.ui.tool) { app.ui.tool } else { group[0] };
         let r = Rect::from_min_size(at, vec2(SIZE, SIZE));
         let tip = tooltip(app, current);
@@ -85,6 +130,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         }
         icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(17.0, 17.0)), current.icon(), if active { egui::Color32::WHITE } else { t.icon });
         if resp.has_focus() {
+            // Tab focus must never stay hidden: bring the focused button into the viewport.
+            ui.scroll_to_rect(r, None);
             ui.painter().rect_stroke(r.shrink(2.0), 4.0, egui::Stroke::new(1.5, t.focus), egui::StrokeKind::Inside);
         }
         if group.len() > 1 {
@@ -192,6 +239,49 @@ mod tests {
         (0..8).map(|i| button_pos(rect, i, 8)).collect()
     }
 
+    /// Render the tools panel in a short panel and send wheel events into its centre.
+    fn scroll_tools(app: &mut FilmcraftApp, ctx: &egui::Context, rect: Rect, wheel: egui::Vec2) {
+        for (i, time) in [0.0, 0.1].into_iter().enumerate() {
+            app.auto.begin_frame();
+            let events = if i == 1 { vec![egui::Event::PointerMoved(rect.center())] } else { vec![] };
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 800.0))),
+                    ..Default::default()
+                },
+                |ui| show(app, ui, rect),
+            );
+            out.textures_delta.clear();
+        }
+        // egui's wheel scrolling is animated; keep sending wheel events for a few frames so the
+        // offset accumulates past the point where the last tool becomes visible.
+        for (i, _) in (0..8).enumerate() {
+            app.auto.begin_frame();
+            let events = vec![
+                egui::Event::PointerMoved(rect.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    source: egui::MouseWheelSource::Wheel,
+                    delta: wheel,
+                    modifiers: Default::default(),
+                    phase: egui::TouchPhase::Move,
+                },
+            ];
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(1.0 + i as f64 * 0.1),
+                    events,
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 800.0))),
+                    ..Default::default()
+                },
+                |ui| show(app, ui, rect),
+            );
+            out.textures_delta.clear();
+        }
+    }
+
     #[test]
     fn a_tall_panel_is_one_column_and_a_wide_one_is_one_row() {
         let column = positions(42.0, 700.0);
@@ -234,6 +324,28 @@ mod tests {
         assert!(button_pos(Rect::from_min_size(egui::Pos2::ZERO, vec2(0.0, 0.0)), 0, 8).is_none());
         assert!(button_pos(Rect::from_min_size(egui::Pos2::ZERO, vec2(30.0, 30.0)), 5, 8).is_none());
         let _ = button_pos(Rect::from_min_size(egui::Pos2::ZERO, vec2(f32::NAN, 50.0)), 1, 8);
+    }
+
+    #[test]
+    fn a_short_vertical_panel_scrolls_to_reveal_the_last_tool() {
+        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default());
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx, &app.tokens);
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(42.0, 120.0));
+        scroll_tools(&mut app, &ctx, rect, vec2(0.0, -240.0));
+        let last = center_of(&app, "tools.Type").expect("the last tool becomes reachable by scrolling");
+        assert!(rect.contains(last), "the revealed tool is inside the panel: {last:?}");
+    }
+
+    #[test]
+    fn a_short_horizontal_panel_scrolls_to_reveal_the_last_tool() {
+        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default());
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx, &app.tokens);
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(150.0, 42.0));
+        scroll_tools(&mut app, &ctx, rect, vec2(-240.0, 0.0));
+        let last = center_of(&app, "tools.Type").expect("the last tool becomes reachable by scrolling");
+        assert!(rect.contains(last), "the revealed tool is inside the panel: {last:?}");
     }
 
     #[test]
