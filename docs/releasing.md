@@ -1,9 +1,8 @@
 # Releasing FilmCraft
 
-Every push to the `release` branch runs `.github/workflows/release.yml`. The workflow builds
-installers for macOS, Windows, Linux (AppImage, deb, rpm, tarball, Flatpak) and FreeBSD, plus
-the web build, and creates or updates a **draft**
-GitHub Release named `FilmCraft v<version>`. Nobody sees a draft until a maintainer publishes it.
+Every push to the `release` branch runs `.github/workflows/release.yml`. This repository builds
+only the Windows x64 MSI installer; the workflow creates or updates a **draft** GitHub Release
+named `FilmCraft v<version>` with that MSI. Nobody sees a draft until a maintainer publishes it.
 
 User-facing names say **FilmCraft**. Files, binaries and ids stay lowercase
 (`filmcraft-<version>-<platform>-<arch>.<ext>`, `ai.storyteller.filmcraft`).
@@ -36,9 +35,9 @@ User-facing names say **FilmCraft**. Files, binaries and ids stay lowercase
 
    Stop the sync if that closure is unreviewed. Actual top-level repository/event/branch checks
    and the existing environment restrictions provide authority, not permanent branch divergence.
-3. **Wait for the draft.** When every job is done (macOS notarization is the slow part), the
-   Releases page has a draft `FilmCraft v0.3.0`, targeting the pushed commit, with every artifact
-   and `SHA256SUMS.txt`. The notes are generated from the merged pull requests.
+3. **Wait for the draft.** When the Windows build is done, the Releases page has a draft
+   `FilmCraft v0.3.0`, targeting the pushed commit, with the Windows x64 MSI and
+   `SHA256SUMS.txt`. The notes are generated from the merged pull requests.
 4. **Check it.** Download an installer or two and read the job summaries. A `::warning::` there
    means a signing secret was missing and that artifact is unsigned.
 5. **Publish** the draft in the GitHub UI. Publishing creates the `v0.3.0` tag. A version with a
@@ -47,29 +46,18 @@ User-facing names say **FilmCraft**. Files, binaries and ids stay lowercase
 Pushing to `release` again before you publish rebuilds the same draft and replaces its assets.
 Once the draft is published, the workflow refuses to touch that version again: bump it first.
 
-**Test runs:** *Actions › Release › Run workflow* runs the whole pipeline by hand. The optional
-`version` input (such as `0.3.0-rc.1`) overrides `Cargo.toml` for that run only; each build job
-applies it with `cargo xtask version set` before building. The signing jobs (macOS, Windows)
-and the draft-release job run in the `release` environment, which only the `release` branch can
-use, so pick that branch for a full run. Run from any other branch, it is a dry run: the jobs that
-sign nothing (Linux, Flatpak, FreeBSD, web) build and upload their artifacts to the run, the
-signing jobs are refused, and the draft-release job, which needs them, is skipped.
+**Test runs:** *Actions › Release › Run workflow* runs the Windows-only pipeline by hand. The
+optional `version` input (such as `0.3.0-rc.1`) overrides `Cargo.toml` for that run only; the
+Windows build applies it with `cargo xtask version set` before packaging. A run from a branch
+other than `release` builds the MSI but skips the draft-release job.
 
 ## What gets built
 
 | Platform | Artifacts | Built on |
 |---|---|---|
-| macOS 11+ (universal: Apple silicon and Intel) | `filmcraft-<v>-macos-universal.dmg`, `filmcraft-cli-<v>-macos-universal.zip` | `macos-15` |
-| Windows x64 | `filmcraft-<v>-windows-x64.msi`, `filmcraft-<v>-windows-x64-portable.zip` | `windows-latest` |
-| Windows x86 (32-bit) | `filmcraft-<v>-windows-x86.msi`, `filmcraft-<v>-windows-x86-portable.zip` | `windows-latest` |
-| Windows on ARM64 | `filmcraft-<v>-windows-arm64.msi`, `filmcraft-<v>-windows-arm64-portable.zip` | `windows-latest` (cross-compiled) |
-| Linux x86_64 | `filmcraft-<v>-linux-x86_64.{AppImage,deb,rpm,tar.gz}` | `ubuntu-22.04` |
-| Linux aarch64 | `filmcraft-<v>-linux-aarch64.{AppImage,deb,rpm,tar.gz}` | `ubuntu-22.04-arm` |
-| Linux riscv64 | `filmcraft-<v>-linux-riscv64.tar.gz` | `ubuntu-24.04`, cross-compiled (glibc 2.39+; CLI smoke-tested under QEMU) |
-| AppImage updates | `filmcraft-<v>-linux-{x86_64,aarch64}.AppImage.zsync` | with the AppImage |
-| Flatpak | `filmcraft-<v>-linux-x86_64.flatpak`, `filmcraft-<v>-linux-aarch64.flatpak` | `ubuntu-24.04`, `ubuntu-24.04-arm` (repackaged Linux tarball) |
-| FreeBSD 14 x86_64 | `filmcraft-<v>-freebsd-x86_64.tar.gz` | FreeBSD 14.3 VM on `ubuntu-latest` |
-| Web | `filmcraft-web-<v>.zip`, a static site (see [`packaging/web/README.md`](../packaging/web/README.md)) | `ubuntu-latest` |
+| Windows x64 | `filmcraft-<v>-windows-x64.msi` | `windows-latest` |
+
+No other platform is built by `release.yml` in this repository.
 
 `filmcraft --version` and `filmcraft-cli --version` print the version from `Cargo.toml`.
 
@@ -187,10 +175,9 @@ the job fails and asks for a version bump (`cargo xtask version set`).
 
 ## Secrets
 
-The macOS, Windows and draft-release jobs run in the `release` environment, which only the
-`release` branch can use and which holds the signing secrets. The other jobs sign nothing and get
-no secrets. Every secret is optional: a missing one produces unsigned artifacts and a
-warning, never a failed build.
+The Windows and draft-release jobs use the repository secrets; the draft-release job only runs
+on the `release` branch. Signing secrets are optional: a missing one produces an unsigned MSI
+and a warning, never a failed build.
 
 | Secret | Used for |
 |---|---|
