@@ -1561,6 +1561,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-nightly"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=1f6c3a21f85ed96f8fd4ddd5a959d4e1edbedb24#1f6c3a21f85ed96f8fd4ddd5a959d4e1edbedb24"
+dependencies = [
+ "winsafe",
+]
+
+[[package]]
 name = "craft-pdf"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=a4db799563c9ccd7217e1731ec34c58f6ba57248#a4db799563c9ccd7217e1731ec34c58f6ba57248"
@@ -2851,6 +2859,7 @@ dependencies = [
  "chrono",
  "cpal",
  "craft-control-protocol",
+ "craft-nightly",
  "craft-update",
  "eframe",
  "egui",
@@ -2965,6 +2974,7 @@ dependencies = [
  "craft-y4m",
  "filmcraft-bitstream",
  "filmcraft-color",
+ "filmcraft-dng",
  "filmcraft-frame",
  "filmcraft-isobmff",
  "filmcraft-matroska",
@@ -3094,12 +3104,15 @@ name = "filmcraft-format"
 version = "0.21.0"
 dependencies = [
  "chrono",
+ "craft-docpath",
  "craft-fcproj-format",
  "filmcraft-media",
  "filmcraft-project",
  "filmcraft-time",
  "log",
+ "serde",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 
@@ -3221,6 +3234,7 @@ dependencies = [
  "png",
  "rayon",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -3243,9 +3257,13 @@ dependencies = [
  "libc",
  "libloading",
  "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-core-media",
  "objc2-core-video",
+ "objc2-quartz-core 0.3.2",
  "objc2-video-toolbox",
  "tempfile",
  "windows 0.62.2",
@@ -3388,6 +3406,7 @@ dependencies = [
  "filmcraft-captions",
  "filmcraft-codecs",
  "filmcraft-color",
+ "filmcraft-dng",
  "filmcraft-edit",
  "filmcraft-engine",
  "filmcraft-export",
