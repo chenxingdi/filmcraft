@@ -1,6 +1,6 @@
 //! Tests of the M3.11 File / Edit / Clip commands (`project_tools`).
 
-use filmcraft_media::DemoScene;
+use filmcraft_media::{DemoScene, MediaKind};
 use filmcraft_project::{ItemId, ItemKind};
 use filmcraft_time::Tick;
 use serde_json::json;
@@ -644,4 +644,66 @@ fn project_subset_drops_source_graphics_of_items_left_behind() {
     let sub = crate::project_tools::project_subset(&p, &[kept].into_iter().collect());
     assert!(sub.source_graphics.contains_key(&kept));
     assert!(!sub.source_graphics.contains_key(&dropped));
+}
+
+/// A still is handed to the image editor by path; movies in the same selection are refused.
+#[test]
+fn edit_in_photocraft_opens_stills_and_refuses_movies() {
+    let d = tmp_dir("photocraft-still");
+    let still = d.join("frame.png");
+    image::RgbaImage::from_pixel(32, 18, image::Rgba([10, 20, 30, 255])).save(&still).unwrap();
+    let movie = d.join("clip.mov");
+    make_movie(&movie, DemoScene::Aurora, 64, 36, 8);
+    let (mut s, items, _) = session_with(&[&still, &movie]);
+    assert_eq!(s.project.item(items[0]).unwrap().as_media().unwrap().info.kind, MediaKind::Still);
+    assert_eq!(s.project.item(items[1]).unwrap().as_media().unwrap().info.kind, MediaKind::Movie);
+    s.execute("edit.selectAll", json!({})).unwrap();
+    let clips = s.state.selection.clone();
+    assert!(s.is_enabled("clip.editInPhotoCraft"), "a still in the selection enables it");
+    // The path is the one media access resolves, not a second file or an IPC handle.
+    let r = s.execute("clip.editInPhotoCraft", json!({"clips": [clips[0].0]})).unwrap();
+    assert_eq!(r["paths"], json!([still.to_string_lossy()]));
+    // A mixed selection is refused as a whole: the command edits stills only.
+    let e = s.execute("clip.editInPhotoCraft", json!({})).unwrap_err().to_string();
+    assert!(e.contains("still images only"), "{e}");
+    let e = s.execute("clip.editInPhotoCraft", json!({"clips": [clips[1].0]})).unwrap_err().to_string();
+    assert!(e.contains("still images only"), "{e}");
+    s.execute("timeline.select", json!({"clips": [clips[1].0], "add": false})).unwrap();
+    assert!(!s.is_enabled("clip.editInPhotoCraft"), "a movie alone disables it");
+}
+
+/// Offline, missing and non-regular still files are not handed to the image editor.
+#[test]
+fn edit_in_photocraft_refuses_unusable_still_files() {
+    let d = tmp_dir("photocraft-refuse");
+    let still = d.join("frame.png");
+    image::RgbaImage::from_pixel(32, 18, image::Rgba([10, 20, 30, 255])).save(&still).unwrap();
+    let (mut s, items, _) = session_with(&[&still]);
+    s.execute("project.select", json!({"items": [items[0].0]})).unwrap();
+    s.execute("media.makeOffline", json!({"items": [items[0].0]})).unwrap();
+    assert!(!s.is_enabled("clip.editInPhotoCraft"), "an offline still is not offered");
+    let e = s.execute("clip.editInPhotoCraft", json!({})).unwrap_err().to_string();
+    assert!(e.contains("still image"), "{e}");
+
+    let (mut s, items, _) = session_with(&[&still]);
+    s.execute("project.select", json!({"items": [items[0].0]})).unwrap();
+    std::fs::remove_file(&still).unwrap();
+    let e = s.execute("clip.editInPhotoCraft", json!({})).unwrap_err().to_string();
+    assert!(e.contains("can't open"), "{e}");
+
+    let dir = d.join("folder.png");
+    std::fs::create_dir(&dir).unwrap();
+    image::RgbaImage::from_pixel(32, 18, image::Rgba([10, 20, 30, 255])).save(&still).unwrap();
+    let (mut s, items, _) = session_with(&[&still]);
+    let id = items[0];
+    s.edit("relink", |pr, _| {
+        if let Some(ItemKind::Media(m)) = pr.item_mut(id).map(|it| &mut it.kind) {
+            m.media = filmcraft_project::MediaRef::File { path: dir.to_string_lossy().into_owned() };
+        }
+        Ok(())
+    })
+    .unwrap();
+    s.execute("project.select", json!({"items": [id.0]})).unwrap();
+    let e = s.execute("clip.editInPhotoCraft", json!({})).unwrap_err().to_string();
+    assert!(e.contains("not a file"), "{e}");
 }

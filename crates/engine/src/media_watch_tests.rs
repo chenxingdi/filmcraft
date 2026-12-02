@@ -113,3 +113,26 @@ fn only_file_media_is_watched() {
     s.execute("media.makeOffline", json!({"items": [item]})).unwrap();
     assert!(!crate::media_watch::has_media_files(&s.project));
 }
+
+/// A still saved over the same file by the image editor is read again: the watcher compares size
+/// and mtime, so a same-path rewrite with a new modification time is enough (no polling or IPC
+/// bridge of its own).
+#[test]
+fn a_still_saved_over_the_same_file_is_read_again() {
+    let root = tmp_dir("watch-still-save");
+    let still = root.join("frame.png");
+    image::RgbaImage::from_pixel(32, 18, image::Rgba([10, 20, 30, 255])).save(&still).unwrap();
+    let (mut s, items, _) = session_with(&[&still]);
+    let item = items[0];
+    let size = |s: &Session| {
+        let v = s.project.item(item).unwrap().as_media().unwrap().info.video.clone().unwrap();
+        (v.width, v.height)
+    };
+    assert_eq!(size(&s), (32, 18));
+    assert_eq!(refresh(&mut s), json!({"refreshed": []}), "first look only remembers the file");
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    image::RgbaImage::from_pixel(64, 36, image::Rgba([40, 50, 60, 255])).save(&still).unwrap();
+    assert_eq!(refresh(&mut s), json!({"refreshed": [item.0]}));
+    assert_eq!(size(&s), (64, 36), "the saved picture was read, not the cached one");
+    assert_eq!(refresh(&mut s), json!({"refreshed": []}), "acted on once");
+}

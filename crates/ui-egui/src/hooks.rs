@@ -80,6 +80,9 @@ pub struct HostHooks {
     /// Open a file in its default application, or (`true`) reveal it in the file manager (Edit ▸
     /// Edit Original, Help ▸ Reveal Log Files).
     pub open_path: Option<Box<dyn FnMut(&str, bool) -> Result<(), String>>>,
+    /// Open a still in PhotoCraft's own executable instead of the system's default app. The host
+    /// resolves the executable and reports a clear error when it is not configured.
+    pub open_in_photocraft: Option<Box<dyn FnMut(&str) -> Result<(), String>>>,
     /// Show a file dialog without blocking the UI thread and answer on the returned channel with
     /// the chosen paths (none: cancelled). With it, [`FilmcraftApp::pick`] keeps the frame loop
     /// running while the dialog is open (the desktop app on Linux, #260); without it the

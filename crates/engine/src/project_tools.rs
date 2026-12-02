@@ -14,6 +14,7 @@
 //! | `file.projectSettings.general` / `.scratchDisks` | File ▸ Project Settings ▸ General… / Scratch Disks… |
 //! | `edit.find` / `edit.findNext` | Edit ▸ Find… (⌘F) / Find Next |
 //! | `edit.editOriginal` | Edit ▸ Edit Original (⌘E): the frontend opens the files (regular files with a media extension only) |
+//! | `clip.editInPhotoCraft` | Timeline clip context menu ▸ Edit in PhotoCraft: the frontend opens stills in the dedicated image editor |
 //! | `file.reveal` | Project panel ▸ Reveal in Finder / Show in Explorer: the frontend reveals the media file |
 //! | `clip.editOffline` | Clip ▸ Edit Offline… |
 //! | `clip.sourceSettings` | Clip ▸ Source Settings… |
@@ -25,7 +26,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filmcraft_project::{BinEntry, FindOp, FindQuery, FindRow, ItemId, ItemKind, MarkerKind, MediaRef, Project, SearchBin, TrackKind};
+use filmcraft_media::MediaKind;
+use filmcraft_project::{BinEntry, ClipId, FindOp, FindQuery, FindRow, ItemId, ItemKind, MarkerKind, MediaRef, Project, SearchBin, TrackKind};
 use filmcraft_time::{Tick, TimeDisplay, TimeRange};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -164,6 +166,15 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         spec("edit.find", "Find…", &["Edit"], Some("Cmd+F"), FIND_PARAMS, always, find),
         spec("edit.findNext", "Find Next", &["Edit"], None, "{}", has_find, find_next),
         spec("edit.editOriginal", "Edit Original", &["Edit"], Some("Cmd+E"), r#"{"items":[id]?}"#, has_original, edit_original),
+        spec(
+            "clip.editInPhotoCraft",
+            "Edit in PhotoCraft",
+            &[],
+            None,
+            r#"{"clips":[id]?,"items":[id]?}"#,
+            has_still_selection,
+            edit_in_photocraft,
+        ),
         // Project panel context menu (not in the File menu): reveal the clip's media file.
         query("file.reveal", "Reveal in Finder", &[], None, r#"{"items":[id]?}"#, has_file_selection, edit_original),
         // ---------------- Clip ----------------
@@ -395,6 +406,16 @@ fn has_file_selection(s: &Session) -> std::result::Result<(), String> {
 }
 fn has_original(s: &Session) -> std::result::Result<(), String> {
     has_file_selection(s)
+}
+fn has_still_selection(s: &Session) -> std::result::Result<(), String> {
+    if targets(s, &Value::Null)
+        .iter()
+        .any(|i| media_of(&s.project, *i).is_some_and(|(mid, m)| !is_offline(s, mid) && m.info.kind == MediaKind::Still && file_path(m).is_some()))
+    {
+        Ok(())
+    } else {
+        Err("select a still image".into())
+    }
 }
 fn has_audio_selection(s: &Session) -> std::result::Result<(), String> {
     if targets(s, &Value::Null).iter().any(|i| media_of(&s.project, *i).is_some_and(|(_, m)| m.info.has_audio())) {
@@ -1125,6 +1146,50 @@ pub(crate) fn openable_original(path: &str) -> std::result::Result<(), String> {
         return Err(format!("Edit Original opens media files only; “{name}” is not one"));
     }
     Ok(())
+}
+
+/// The still clips to open, as project item ids: explicit timeline clips when named, else the
+/// engine's usual `items` / Project panel / timeline selection resolution.
+fn photo_targets(s: &Session, p: &Value) -> Vec<ItemId> {
+    if let Some(a) = p.get("clips").and_then(Value::as_array) {
+        let Some(q) = s.active_sequence() else { return Vec::new() };
+        return a
+            .iter()
+            .filter_map(Value::as_u64)
+            .filter_map(|id| q.find_item(ClipId(id)).map(|(_, it)| it.item))
+            .collect();
+    }
+    targets(s, p)
+}
+
+/// Resolve the still files PhotoCraft will edit. A mixed selection is refused as a whole: the
+/// command edits stills, and handing a movie or missing file to the image editor is not useful.
+fn photo_still_paths(s: &Session, p: &Value) -> Result<Vec<String>> {
+    let mut paths = Vec::new();
+    for id in photo_targets(s, p) {
+        let Some((mid, m)) = media_of(&s.project, id) else { return Err(EngineError::Other("select a clip".into())) };
+        if is_offline(s, mid) {
+            return Err(EngineError::Other("the still is offline".into()));
+        }
+        if m.info.kind != MediaKind::Still {
+            return Err(EngineError::Other("opens still images only".into()));
+        }
+        let Some(path) = file_path(m) else { return Err(EngineError::Other("the still has no media file".into())) };
+        let path = s.media.follow(path).map_err(|why| EngineError::Other(format!("{path} is not opened: {why}")))?;
+        openable_original(&path).map_err(EngineError::Other)?;
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    if paths.is_empty() {
+        return Err(EngineError::Other("select a still image".into()));
+    }
+    Ok(paths)
+}
+
+fn edit_in_photocraft(s: &mut Session, p: &Value) -> Result<Value> {
+    let paths = photo_still_paths(s, p).map_err(|e| bad("clip.editInPhotoCraft", e.to_string()))?;
+    Ok(json!({"paths": paths}))
 }
 
 fn edit_original(s: &mut Session, p: &Value) -> Result<Value> {

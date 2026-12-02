@@ -643,6 +643,7 @@ fn app_creator(
             app.hooks.run_dialog = Some(Box::new(run_dialog_off_thread));
         }
         app.hooks.open_path = Some(Box::new(open_path));
+        app.hooks.open_in_photocraft = Some(Box::new(open_in_photocraft));
         // Help menu, About and Discord links (#642): eframe is built without its `links`
         // feature, so `ctx.open_url` does nothing on the desktop. Detached, so a launcher
         // that waits for the browser never freezes the UI.
@@ -716,6 +717,20 @@ fn clipboard_media() -> Option<filmcraft_ui_egui::ClipboardMedia> {
     }
     let image = clipboard.get_image().ok()?;
     Some(filmcraft_ui_egui::ClipboardMedia::Image { width: image.width, height: image.height, rgba: image.bytes.into_owned() })
+}
+
+/// Open a still in PhotoCraft's own executable (timeline clip menu ▸ Edit in PhotoCraft). The system's default
+/// app is deliberately not used: saving in PhotoCraft must write over this exact file so FilmCraft's
+/// media watcher refreshes it.
+fn open_in_photocraft(path: &str) -> Result<(), String> {
+    let exe = std::env::var_os("FILMCRAFT_PHOTOCRAFT_PATH")
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| "Edit in PhotoCraft needs FILMCRAFT_PHOTOCRAFT_PATH set to the PhotoCraft executable".to_string())?;
+    let exe = std::path::PathBuf::from(exe);
+    if !exe.is_file() {
+        return Err(format!("FILMCRAFT_PHOTOCRAFT_PATH is not a file: {}", exe.display()));
+    }
+    std::process::Command::new(exe).arg(path).spawn().map(|_| ()).map_err(|e| format!("can't open {path} in PhotoCraft: {e}"))
 }
 
 /// Open a file in its default application, or reveal it in the file manager (Edit Original,

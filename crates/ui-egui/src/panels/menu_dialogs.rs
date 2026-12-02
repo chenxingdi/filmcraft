@@ -207,6 +207,20 @@ pub fn route(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, params: &Val
                 Ok(v)
             }));
         }
+        "clip.editInPhotoCraft" => {
+            let r = app.session.execute(id, params.clone()).map_err(|e| e.to_string());
+            return Some(r.and_then(|v| {
+                let hook = app
+                    .hooks
+                    .open_in_photocraft
+                    .as_mut()
+                    .ok_or_else(|| "Edit in PhotoCraft needs a PhotoCraft executable configured by the host".to_string())?;
+                for p in v["paths"].as_array().cloned().unwrap_or_default() {
+                    hook(p.as_str().unwrap_or_default())?;
+                }
+                Ok(v)
+            }));
+        }
         "clip.generateAudioWaveform" => {
             let r = app.session.execute(id, params.clone()).map_err(|e| e.to_string());
             if let Ok(v) = &r {
@@ -1039,5 +1053,33 @@ mod tests {
         // project.matteColor recolours the selected matte and needs a colour: the engine refuses it
         // without one, so its parameter is required and its dialog is reached from the matte itself
         crate::panels::clip_dialogs::tests::assert_dialog_commands_bindable("menu_dialogs::meta", |id| meta(id).is_some(), &["project.matteColor"]);
+    }
+
+    #[test]
+    fn edit_in_photocraft_launches_the_resolved_still_through_the_host_hook() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let still = dir.path().join("frame.png");
+        image::RgbaImage::from_pixel(32, 18, image::Rgba([10, 20, 30, 255])).save(&still).unwrap();
+        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default());
+        let r = app.session.execute("file.import", json!({"paths": [still.to_string_lossy()]})).unwrap();
+        let item = r["items"][0].as_u64().unwrap();
+        app.session.execute("project.select", json!({"items": [item]})).unwrap();
+        let ctx = egui::Context::default();
+
+        let err = route(&mut app, &ctx, "clip.editInPhotoCraft", &json!({}), true).expect("handled").unwrap_err();
+        assert!(err.contains("PhotoCraft executable"), "{err}");
+
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        let sink = opened.clone();
+        app.hooks.open_in_photocraft = Some(Box::new(move |path: &str| {
+            sink.borrow_mut().push(path.to_string());
+            Ok(())
+        }));
+        let r = route(&mut app, &ctx, "clip.editInPhotoCraft", &json!({}), true).expect("handled").unwrap();
+        assert_eq!(r["paths"], json!([still.to_string_lossy()]));
+        assert_eq!(*opened.borrow(), vec![still.to_string_lossy().into_owned()]);
     }
 }

@@ -40,7 +40,11 @@ pub(crate) const CLIP_MENU: &[&[(&str, &str)]] = &[
         ("Clear", "edit.clear"),
         ("Ripple Delete", "edit.rippleDelete"),
     ],
-    &[("Edit Original", "edit.editOriginal"), ("Replace With Clip From Source Monitor", "clip.replaceFromSource")],
+    &[
+        ("Edit Original", "edit.editOriginal"),
+        ("Edit in PhotoCraft", "clip.editInPhotoCraft"),
+        ("Replace With Clip From Source Monitor", "clip.replaceFromSource"),
+    ],
     &[
         ("Enable", "clip.enable"),
         ("Link", "clip.link"),
@@ -300,5 +304,19 @@ pub(super) fn multicam_menu(app: &mut FilmcraftApp, ui: &mut egui::Ui, picked: &
             app.ui.status = e.to_string();
         }
         ui.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_menu_offers_photocraft_next_to_edit_original() {
+        let group = CLIP_MENU.iter().find(|g| g.iter().any(|(_, cmd)| *cmd == "edit.editOriginal")).expect("Edit Original group");
+        let i = group.iter().position(|(_, cmd)| *cmd == "edit.editOriginal").unwrap();
+        assert_eq!(group.get(i + 1), Some(&("Edit in PhotoCraft", "clip.editInPhotoCraft")));
+        let spec = filmcraft_engine::find_command("clip.editInPhotoCraft").expect("registered command");
+        assert_eq!(spec.label, "Edit in PhotoCraft");
     }
 }
